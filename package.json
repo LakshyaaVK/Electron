@@ -11,7 +11,7 @@
     "dotenv": "latest",
     "electron": "latest",
     "express": "latest",
-    "googleapis": "latest",
+    "googleapis": "^171.4.0",
     "multer": "latest",
     "node-cron": "latest",
     "node-notifier": "latest",
@@ -21,7 +21,8 @@
     "puppeteer-extra-plugin-stealth": "latest",
     "react": "^18.0.0",
     "react-dom": "^18.0.0",
-    "tailwindcss": "^3.4.17"
+    "tailwindcss": "^3.4.17",
+    "twilio": "^6.0.0"
   },
   "devDependencies": {
     "@types/react": "^18.2.0",
