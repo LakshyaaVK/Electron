@@ -1,35 +1,37 @@
 # Voice Agent Desktop — AI Handoff Document
 
-This file documents the Voice Agentic Desktop Application (`voice-agent/`) so any model or developer can continue without losing context.
+This file documents the Voice Agent desktop app (`voice-agent/`) so any model or developer can continue without losing context.
 
 ## START HERE
 
-Begin with **PHASE 1** in the main product spec. Current implementation status is noted in **Implementation status** below.
+- **Implemented:** Electron + Vite + React + TypeScript + Tailwind, Express on **`PORT`** (default **`3001`**), Electron loads the Vite dev URL (`http://localhost:5173`) when unpackaged (`electron/main.js`); production builds use **`dist`** when you wire packaged loading accordingly.
+- **Mic path:** **`MediaRecorder`** → `multipart/form-data` (`audio`) → **`POST /api/transcribe`** → **`server/whisper.js`** (Groq Whisper first, OpenAI Whisper fallback).
+- **Agent path:** Renderer **`POST /api/agent`** `{ transcript }` → **`server/agent.js`** — **Gemini** function calling when **`GEMINI_API_KEY`** is set, else **Groq** chat + tools → SSE to UI → **`speechSynthesis`** TTS.
 
-- **Phase 1 Step 1 (done when present):** Electron + Vite + React + Tailwind UI, Express on `PORT` (default `3001`), Electron window loading the Vite dev URL when unpackaged / `dist` when packaged.
-- **Phase 1 Step 2:** Mic → `MediaRecorder` (webm) → `POST /api/transcribe` → OpenAI Whisper (`server/whisper.js`).
-- **Phase 1 Step 3:** Gemini (or Groq) tool loop + SSE from `POST /api/agent` (`server/agent.js`).
-- **Phase 1 Step 4:** Weather tool + DEMO 1.
+Setup: copy **`.env.example`** → **`.env`**, `npm install`, then **`npm start`** (API + Vite + Electron via `concurrently`; Electron waits on port **5173** with `wait-on`).
 
-After each phase, run `npm install`, `npx playwright install chromium` (when Playwright is used), configure `.env`, then `npm start` (starts server + Vite + Electron per `package.json`).
+Optional: `npx playwright install chromium` when Playwright-backed tools are implemented beyond stubs.
 
 ## Project purpose
 
-Local-first Electron app: user speaks → Whisper STT → **Google Gemini** (or Groq) with function calling → parallel tool execution (REST + Playwright) → SSE action log → Web Speech API TTS. Bookings stop before payment/OTP; personal data from `.env` only.
+Local-first Electron app: user speaks → STT → **Gemini or Groq** with tool calls → SSE action log → browser TTS. Bookings and sensitive flows stop before payment/OTP; configurable personal hints live in `.env` only — do not hardcode PII.
 
 ## Tech stack
 
 | Layer | Choice |
 |--------|--------|
-| Shell | Electron (main: `electron/main.js`) |
+| Shell | Electron (`electron/main.js`) |
 | UI | React 18, TypeScript, Tailwind, Vite |
-| API | Express (`server/index.js`, port `3001`) |
-| LLM | `@google/generative-ai` (Gemini, default `gemini-2.0-flash`) or Groq OpenAI-compatible chat |
-| STT | OpenAI `whisper-1` |
-| TTS | Renderer `speechSynthesis` |
-| Automation | Playwright + playwright-extra + stealth plugin |
-| Google | `googleapis` + OAuth refresh token (Gmail, Calendar, Tasks) |
-| Reminders | `node-cron` + `node-notifier` |
+| API | Express (`server/index.js`) |
+| LLM | `@google/generative-ai` (**Gemini**, `GEMINI_MODEL` default `gemini-2.0-flash`) or Groq OpenAI-compatible chat (`GROQ_MODEL`) |
+| STT | **Groq Whisper** (`GROQ_WHISPER_MODEL`, default `whisper-large-v3`) via OpenAI SDK + `baseURL` `https://api.groq.com/openai/v1`; **`OPENAI_API_KEY`** enables OpenAI **`whisper-1`** fallback if Groq errors |
+| STT (no keys) | Web Speech **`SpeechRecognition`** when `/api/config` reports `transcriptionMode: browser` (fragile in Electron — prefer **`GROQ_API_KEY`)** |
+| TTS | Renderer `speechSynthesis` (warm voices on load in `App.tsx`) |
+| Automation | Playwright + playwright-extra + stealth (present in deps; most tool files still stubs) |
+| Google | `googleapis` + OAuth env vars (`tools/gmail.js`, `calendar.js`, etc. — largely stubs) |
+| Reminders | `node-cron` + `node-notifier` (wired for future use) |
+
+Renderer API base: `import.meta.env.VITE_API_URL` or **`http://localhost:3001`** (`MicButton.tsx`).
 
 ## Folder structure (contract)
 
@@ -37,82 +39,108 @@ Local-first Electron app: user speaks → Whisper STT → **Google Gemini** (or 
 voice-agent/
 ├── electron/main.js
 ├── server/
-│   ├── index.js
-│   ├── whisper.js
-│   ├── agent.js
+│   ├── index.js           # Express, multer uploads, /health, /api/config, /api/transcribe, /api/agent
+│   ├── whisper.js        # transcribeFromPath — Groq first, OpenAI fallback
+│   ├── agent.js          # Gemini / Groq SSE stream
 │   ├── tools-registry.js
+│   ├── tool-router.js
 │   ├── session-manager.js
-│   └── tools/*.js
-├── src/  (React)
-├── data/sessions/, tasks.json, reminders.json
-├── .env
+│   └── tools/*.js        # weather real; others mostly stubs
+├── src/
+├── data/sessions/        # gitignored runtime (Playwright persistence when used)
+├── .env                  # gitignored — use .env.example
 ├── package.json
 └── vite.config.ts
 ```
 
 ## Environment variables
 
-See `.env` in repo root. Agent LLM: **`GEMINI_API_KEY`** (preferred) or **`GROQ_API_KEY`**. STT: **`GROQ_API_KEY`** / **`OPENAI_API_KEY`**. Optional Google OAuth trio, `AMADEUS_*`, `OPENWEATHER_API_KEY`, `USER_*`, `PORT`.
+Prefer **`.env.example`** as the checklist. Highlights:
+
+| Variable | Role |
+|---------|------|
+| `GEMINI_API_KEY` | Primary agent backend when set |
+| `GEMINI_MODEL` | e.g. `gemini-2.0-flash` |
+| `GROQ_API_KEY` | Groq Whisper (STT) + agent fallback when no Gemini |
+| `GROQ_WHISPER_MODEL` | Default `whisper-large-v3` |
+| `GROQ_MODEL` | e.g. `llama-3.3-70b-versatile` |
+| `OPENAI_API_KEY` | OpenAI Whisper if Groq STT fails, or sole STT if no Groq |
+| `OPENWEATHER_API_KEY` | Else weather uses **wttr.in** |
+| `PORT` | API port, default **3001** |
+
+Google OAuth trio, `AMADEUS_*`, `USER_*`: for future/live tools — see stubs under `server/tools/`.
 
 ## Runtime flow
 
-1. **Transcribe:** Renderer posts `multipart/form-data` field `audio` to `/api/transcribe`; `server/whisper.js` prefers **Groq Whisper** when `GROQ_API_KEY` is set (model `GROQ_WHISPER_MODEL`), else OpenAI `whisper-1`.
-2. **Agent:** Renderer posts `POST /api/agent` with `{ transcript }`; server streams SSE (`tool_start`, `tool_done`, `screenshot`, `response`, `error`) using Gemini function calling or Groq tools.
-3. **Tools:** Defined in `tools-registry.js`; implementations in `server/tools/`; Playwright tools use `session-manager.js` (single persistent context, `./data/sessions`, `headless: false`, `slowMo: 300`).
-4. **Parallelism:** Independent `tool_use` blocks should run via `Promise.all` in `agent.js`.
-5. **Context:** Keep last 10 user/assistant turns in memory on the server for follow-ups.
+1. **`GET /api/config`** — `transcriptionMode` (`whisper` \| `browser`), `transcriptionBackend` (`groq` \| `openai` \| implied browser), `agentBackend` (`gemini` \| `groq` \| `none`), `weatherSource` (`openweather` \| `wttr`). **Groq STT precedence matches `whisper.js`:** if **`GROQ_API_KEY`** is set, Whisper path is Groq even if OpenAI is also configured.
+2. **`POST /api/transcribe`** — field **`audio`**; Multer saves to OS temp **`voice-agent/`** dir with **`crypto.randomUUID()`** + extension derived from MIME / original name (`.webm`, `.ogg`, `.m4a`).
+3. **`server/whisper.js`** — reads file into buffer, **`OpenAI.toFile(buffer, basename, { type })`** with explicit MIME (`audio/webm`, `audio/ogg`, `audio/mp4`) for stable multipart to Groq; rejects uploads **\< ~400 bytes** server-side with a friendly error.
+4. **`POST /api/agent`** — SSE: `tool_start`, `tool_done`, `screenshot`, `response`, `error`; **Gemini** or **Groq** tool loop; in-memory Gemini `contents` / Groq turns trimmed (**~40** content items helper in agent).
+5. **`get_weather`** — implemented (`server/tools/weather.js`); router dispatches via `tool-router.js`.
+6. **Session manager** — stub for shared Playwright context (`session-manager.js`).
+
+Do not remove or rename SSE **`type`** values the frontend parses without updating `MicButton.tsx` / consumers.
+
+## Recording & Groq Whisper reliability
+
+Intermittent **Groq `400 ... valid media file`** was addressed end-to-end:
+
+| Layer | Behavior |
+|--------|-----------|
+| **Client** (`MicButton.tsx`) | **`MediaRecorder.start()`** with **no timeslice** — one `dataavailable`/blob on **`stop`** (concatenating timesliced chunks produced bad WebM for Groq). **On `stop`:** copy chunks → build **`Blob`** → stop tracks → clear recorder refs → **`stopVisual()`** (close `AudioContext`) **after** blob assembly — avoids truncating encoded audio. **`AudioContext.resume()`** after creation. Mime preference order: **`audio/webm;codecs=opus`**, **`audio/webm`**, **`audio/mp4`**, **`audio/ogg;codecs=opus`**. Client skips upload if **\< 512 bytes**. |
+| **Server** (`index.js`) | Unique temp filenames **`${uuid}${ext}`** so concurrent uploads cannot clobber paths. |
+| **Server** (`whisper.js`) | Buffer + **`toFile`** instead of streaming the file handle only. |
+
+If STT still fails occasionally, log **`fs.stat`** size on failing paths and verify the user speaks **1–2+ seconds** before stop.
 
 ## UI contract
 
-- Layout: header (title, status pill, settings), three columns (Transcript | Mic | Action log), footer (Agent response + screenshot strip).
-- Status: `idle` | `listening` | `thinking` | `speaking`.
-- Action log lines: emoji + message + timestamp; colors: in-progress (cyan/blue), done (green), failed (red); slide-in animation.
-- On load: call `speechSynthesis.getVoices()` to warm TTS.
+- Status: **`idle`** | **`listening`** | **`thinking`** | **`speaking`**.
+- Mic hint line reflects **`/api/config`**: Whisper vs browser STT and agent backend.
+- Action log: emoji + message + timestamp; variants **`progress`** / **`done`** / **`failed`** (Tailwind cues).
+- Screenshots from SSE **`screenshot`** events when automation returns base64 images.
 
-## Playwright rules
+## Playwright rules (when implemented)
 
-- Shared browser/context; `getPage(name)`, `takeScreenshot`, `saveSessions`.
-- Each automation returns `{ success, message, data?, screenshot? }`; retry once on selector miss; multiple fallback selectors; never hardcode user PII (use `process.env`).
-- Visible browser for demo; screenshots to UI when possible.
-
-## Google APIs
-
-OAuth2 client with `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`. Gmail: `users.messages.send`, list/read. Calendar: insert + list events. Tasks: optional sync in `tasks.js`.
+Shared browser/context; **`getPage`**, **`takeScreenshot`**, **`saveSessions`**. Prefer env-driven selectors; retries and fallbacks; visible browser acceptable for demos.
 
 ## Implementation status
 
 | Area | Status |
 |------|--------|
-| AI_README | Initial version |
-| Phase 1 Step 1–2 | Electron + UI + **`GROQ_API_KEY`** Groq Whisper (`POST /api/transcribe`; OpenAI fallback if Groq fails and `OPENAI_API_KEY` set) |
-| Free STT fallback | Browser `SpeechRecognition` only when neither Groq nor OpenAI STT keys (`GET /api/config`) |
-| Phase 1 Step 3 | Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`) **or** Groq tools (`GROQ_API_KEY`) |
-| Weather tool | `get_weather` — wttr.in by default (no key); optional OpenWeather |
-| Other tools | Still stubs under `server/tools/*` |
-| Session manager | Stub (`session-manager.js`) |
+| Shell + UI + mic + SSE + TTS | Working |
+| **STT** | Groq Whisper + OpenAI fallback; browser STT when no Whisper keys |
+| **Agent** | Gemini primary; Groq fallback |
+| **Weather** | `get_weather` — wttr.in default; OpenWeather optional |
+| **Other `server/tools/*`** | Mostly stubs (Amazon, Blinkit, calendar, gmail, …) |
+| **Session manager** | Stub |
 
-**Free demo keys:** add **`GROQ_API_KEY`** from [Groq Console](https://console.groq.com/) — powers **both** the agent (Llama tool calling) and **Groq Whisper** transcription. Weather uses **wttr.in** unless `OPENWEATHER_API_KEY` is set.
+**Practical demo keys:** **`GROQ_API_KEY`** from [Groq Console](https://console.groq.com/) covers **Groq Whisper** and the **Groq** agent path. Add **`GEMINI_API_KEY`** for the preferred Gemini agent.
 
 ## Commands
 
-- `npm start` — concurrently: API server, Vite dev server, Electron (waits for `http://localhost:5173` via `wait-on` so the window loads reliably).
-- **Tailwind:** pinned to `^3.4.x` because Tailwind v4 expects `@tailwindcss/postcss`; upgrading later requires PostCSS config changes.
-- `npm run server` — API only.
-- `npm run dev` — Vite only.
-- `npm run electron` — Electron only (expects UI URL reachable).
+| Command | Purpose |
+|---------|---------|
+| `npm start` | API (**3001**) + Vite (**5173**) + Electron |
+| `npm run server` | Express only |
+| `npm run dev` | Vite only |
+| `npm run electron` | Electron only (UI must be reachable) |
+| `npm run build` | Vite production build to **`dist`** |
+
+Tailwind is pinned to **`^3.4.x`** — v4 would need PostCSS/`@tailwindcss/postcss` changes.
 
 ## Continuation checklist for a new AI
 
-1. Read this file and the user’s original spec (demos, tool list, system prompt).
-2. Do not remove SSE event shapes the frontend depends on.
-3. Match existing code style; avoid drive-by refactors.
-4. Add tools incrementally; verify with the listed DEMO commands.
-5. Keep payment flows stopped one step before OTP/pay.
+1. Read this file and the product spec (demos, full tool list, system prompt tweaks).
+2. Preserve SSE shapes and `/api/config` fields unless the frontend is updated in lockstep.
+3. Match existing code style; avoid unrelated refactors in the same PR.
+4. Flesh out tools incrementally via **`tools-registry.js`** / **`tool-router.js`** / **`server/tools/`**.
+5. Keep payment-sensitive flows gated before OTP/payment.
 
 ## System prompt (JARVIS)
 
-Same behavioral rules as the original product spec (tools, parallel calls when independent, ≤2 sentences for spoken reply, assume reasonable defaults, report completed actions).
+Defined in **`server/agent.js`** (`SYSTEM` constant): concise spoken replies (**≤ ~2 sentences**), parallel independent tools where applicable, weather and future tools wired through the same SSE pattern.
 
 ---
 
-*Last updated: Gemini agent primary path + Groq fallback + Groq Whisper STT.*
+*Last updated: May 2026 — Gemini/SSE agent + Groq Whisper/OpenAI STT buffer uploads, Multer UUID temp files, single-blob `MediaRecorder` + safe `AudioContext` teardown on `stop`.*

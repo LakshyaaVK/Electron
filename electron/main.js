@@ -15,7 +15,7 @@ function createWindow() {
     },
   });
 
-  const devUrl = 'http://localhost:5173';
+  const devUrl = 'http://localhost:5199';
   if (!app.isPackaged) {
     win.loadURL(devUrl).catch(() => {
       win.loadFile(path.join(__dirname, '../dist/index.html'));

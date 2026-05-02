@@ -1,4 +1,5 @@
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const multer = require('multer');
@@ -26,14 +27,15 @@ function extForUpload(file) {
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, uploadDir),
+    /** Unique name avoids clashes when two uploads land in the same millisecond (corrupted STT reads). */
     filename: (_req, file, cb) =>
-      cb(null, `recording-${Date.now()}${extForUpload(file)}`),
+      cb(null, `${crypto.randomUUID()}${extForUpload(file)}`),
   }),
 });
 
 app.use(
   cors({
-    origin: ['http://localhost:5173', 'http://127.0.0.1:5173'],
+    origin: ['http://localhost:5199', 'http://127.0.0.1:5199'],
     credentials: true,
   }),
 );

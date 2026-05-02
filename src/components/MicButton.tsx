@@ -315,11 +315,6 @@ export function MicButton({
     }
     const rec = mediaRecorderRef.current;
     if (!rec || rec.state === 'inactive') return;
-    try {
-      if (rec.state === 'recording') rec.requestData();
-    } catch {
-      /* ignore */
-    }
     rec.stop();
   }, [setStatus, txMode]);
 
@@ -340,16 +335,22 @@ export function MicButton({
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       rec.onstop = async () => {
-        stopVisual();
+        /** Build Blob before touching WebAudio/tracks — closing AudioContext first can sporadically
+         * truncate MediaRecorder output on Electron/Chromium. */
+        const mime = rec.mimeType || 'audio/webm';
+        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+        const snapshot = [...chunksRef.current];
+        chunksRef.current = [];
+        const blob = new Blob(snapshot, { type: mime });
+
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
         mediaRecorderRef.current = null;
+
+        stopVisual();
         setStatus('thinking');
-        const mime = rec.mimeType || 'audio/webm';
-        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
-        const blob = new Blob(chunksRef.current, { type: mime });
-        chunksRef.current = [];
-        if (blob.size < 400) {
+
+        if (blob.size < 512) {
           pushLog('❌', 'Recording too short — speak for 1–2 seconds, then tap stop.', 'failed');
           setStatus('idle');
           return;
@@ -379,6 +380,7 @@ export function MicButton({
       };
       const ctx = new AudioContext();
       audioCtxRef.current = ctx;
+      await ctx.resume().catch(() => undefined);
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -386,7 +388,8 @@ export function MicButton({
       src.connect(analyser);
       analyserRef.current = analyser;
       setStatus('listening');
-      rec.start(120);
+      /** Single container on stop (no timeslice) — concatenated blobs were intermittently rejected by Groq. */
+      rec.start();
       loopWaveform();
     } catch (e) {
       pushLog('❌', `Microphone: ${String(e)}`, 'failed');

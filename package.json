@@ -35,7 +35,7 @@
     "wait-on": "^7.2.0"
   },
   "scripts": {
-    "start": "concurrently -k \"npm run server\" \"npm run dev\" \"wait-on http://localhost:5173 && electron electron/main.js\"",
+    "start": "concurrently -k \"npm run server\" \"npm run dev\" \"wait-on http://localhost:5199 && electron electron/main.js\"",
     "server": "node server/index.js",
     "electron": "electron electron/main.js",
     "dev": "vite",
