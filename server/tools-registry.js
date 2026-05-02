@@ -1,19 +1,17 @@
-/** Tool specs in OpenAI/Groq function format (also mirrored for Gemini in server/agent.js). */
 const anthropicToolSpecs = [
   {
-    name: 'get_weather',
-    description:
-      'Get current weather conditions for a city. Use when the user asks about weather, temperature, rain, or what to wear.',
+    name: "get_weather",
+    description: "Get current weather for a city. Use when user asks about weather, temperature, rain.",
     input_schema: {
-      type: 'object',
+      type: "object",
       properties: {
         city: {
-          type: 'string',
-          description: 'City name (e.g. Delhi, Bengaluru, Mumbai)',
-        },
+          type: "string",
+          description: "City name like Delhi, Bengaluru, Mumbai"
+        }
       },
-      required: ['city'],
-    },
+      required: ["city"]
+    }
   },
   {
     name: 'order_blinkit',
@@ -124,17 +122,66 @@ const anthropicToolSpecs = [
       },
     },
   },
+  {
+    name: "set_reminder",
+    description: "Set a reminder at a specific time. Use when user says remind me, alert me.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description: "What to remind about"
+        },
+        time: {
+          type: "string",
+          description: "Time in format 5:30 PM or 17:30"
+        }
+      },
+      required: ["title", "time"]
+    }
+  },
+  {
+    name: "set_alarm",
+    description: "Set an alarm at a specific time. Use when user says set alarm, wake me up.",
+    input_schema: {
+      type: "object",
+      properties: {
+        time: {
+          type: "string",
+          description: "Time in format 5:30 PM or 17:30"
+        },
+        label: {
+          type: "string",
+          description: "Optional label for the alarm"
+        }
+      },
+      required: ["time"]
+    }
+  },
+  {
+    name: "read_emails",
+    description: "Read recent emails from Gmail. Use when user says check my email, read emails.",
+    input_schema: {
+      type: "object",
+      properties: {
+        count: {
+          type: "number",
+          description: "Number of emails to fetch, default 5"
+        }
+      },
+      required: []
+    }
+  }
 ];
 
 function openAiTools() {
   return anthropicToolSpecs.map((t) => ({
-    type: 'function',
+    type: "function",
     function: {
       name: t.name,
       description: t.description,
-      parameters: t.input_schema,
-    },
+      parameters: t.input_schema
+    }
   }));
 }
-
 module.exports = { anthropicToolSpecs, openAiTools };

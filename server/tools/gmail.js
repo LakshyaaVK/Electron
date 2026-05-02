@@ -1,10 +1,7 @@
+require('dotenv').config();
 const { google } = require('googleapis');
 
-/**
- * Gmail Tool - Handles reading and sending emails.
- */
-
-async function getGmailClient() {
+function getAuth() {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
@@ -13,29 +10,27 @@ async function getGmailClient() {
     throw new Error('Google OAuth credentials (ID, Secret, or Refresh Token) missing in .env');
   }
 
-  const oauth2Client = new google.auth.OAuth2(clientId, clientSecret);
-  oauth2Client.setCredentials({ refresh_token: refreshToken });
-  
-  return google.gmail({ version: 'v1', auth: oauth2Client });
+  const auth = new google.auth.OAuth2(clientId, clientSecret);
+  auth.setCredentials({ refresh_token: refreshToken });
+  return auth;
 }
 
 async function sendEmail({ to, subject, body }) {
   try {
-    const gmail = await getGmailClient();
+    const auth = getAuth();
+    const gmail = google.gmail({ version: 'v1', auth });
     
-    // Create RFC822 message
-    const utf8Subject = `=?utf-8?B?${Buffer.from(subject).toString('base64')}?=`;
     const messageParts = [
-      `To: ${to}`,
-      'Content-Type: text/html; charset=utf-8',
+      'From: me',
+      'To: ' + to,
+      'Subject: ' + subject,
       'MIME-Version: 1.0',
-      `Subject: ${utf8Subject}`,
+      'Content-Type: text/plain; charset=utf-8',
       '',
-      body,
+      body
     ];
+    
     const message = messageParts.join('\n');
-
-    // The body needs to be base64url encoded
     const encodedMessage = Buffer.from(message)
       .toString('base64')
       .replace(/\+/g, '-')
@@ -44,19 +39,40 @@ async function sendEmail({ to, subject, body }) {
 
     const res = await gmail.users.messages.send({
       userId: 'me',
-      requestBody: { raw: encodedMessage },
+      requestBody: {
+        raw: encodedMessage
+      }
     });
 
-    return { success: true, message: `Email sent successfully. ID: ${res.data.id}` };
-  } catch (error) {
-    console.error('[gmail]', error);
-    return { success: false, message: `Failed to send email: ${error.message}` };
+    console.log('Email sent! Message ID:', res.data.id);
+    return { success: true, message: 'Email sent to ' + to };
+  } catch (err) {
+    console.error('Gmail error:', err.message);
+    return { success: false, message: 'Failed: ' + err.message };
+  }
+}
+
+async function readEmails({ count }) {
+  try {
+    const auth = getAuth();
+    const gmail = google.gmail({ version: 'v1', auth });
+    
+    const res = await gmail.users.messages.list({
+      userId: 'me',
+      maxResults: count || 5
+    });
+
+    const messages = res.data.messages || [];
+    return { success: true, messages, message: 'Found ' + messages.length + ' emails' };
+  } catch (err) {
+    return { success: false, message: 'Failed: ' + err.message };
   }
 }
 
 async function listEmails({ maxResults = 5, query = '' }) {
   try {
-    const gmail = await getGmailClient();
+    const auth = getAuth();
+    const gmail = google.gmail({ version: 'v1', auth });
     const res = await gmail.users.messages.list({
       userId: 'me',
       maxResults: maxResults,
@@ -88,4 +104,4 @@ async function listEmails({ maxResults = 5, query = '' }) {
   }
 }
 
-module.exports = { sendEmail, listEmails };
+module.exports = { sendEmail, readEmails, listEmails };
