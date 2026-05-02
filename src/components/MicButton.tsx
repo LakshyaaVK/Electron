@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, LogVariant } from '../types';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -79,6 +79,7 @@ export function MicButton({
   const [txMode, setTxMode] = useState<TxMode>('whisper');
   const [agentBackend, setAgentBackend] = useState<string>('unknown');
   const [sttBackend, setSttBackend] = useState<string>('unknown');
+  const [inputText, setInputText] = useState('');
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
@@ -426,6 +427,16 @@ export function MicButton({
     void startRecording();
   };
 
+  const handleTextSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputText.trim() || status === 'thinking' || status === 'speaking') return;
+    const text = inputText.trim();
+    setInputText('');
+    setTranscript(text);
+    pushLog('⌨️', 'Text command received', 'progress');
+    void runAgent(text);
+  };
+
   useEffect(
     () => () => {
       stopVisual();
@@ -519,6 +530,37 @@ export function MicButton({
           />
         ))}
       </div>
+
+      <form onSubmit={handleTextSubmit} className="relative w-full max-w-sm mt-4">
+        <input
+          type="text"
+          value={inputText}
+          onChange={(e) => setInputText(e.target.value)}
+          placeholder="Type a command..."
+          className="w-full rounded-2xl border border-white/10 bg-white/5 py-3 pl-5 pr-12 font-mono text-xs text-white placeholder:text-white/20 focus:border-jarvis-cyan/40 focus:bg-white/10 focus:outline-none focus:ring-1 focus:ring-jarvis-cyan/40 transition-all"
+          disabled={status === 'thinking' || status === 'speaking'}
+        />
+        <button
+          type="submit"
+          className="absolute right-2 top-1.5 flex h-9 w-9 items-center justify-center rounded-xl bg-jarvis-cyan/10 text-jarvis-cyan hover:bg-jarvis-cyan/20 transition-colors disabled:opacity-30"
+          disabled={!inputText.trim() || status === 'thinking' || status === 'speaking'}
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="m5 12 7-7 7 7" />
+            <path d="M12 19V5" />
+          </svg>
+        </button>
+      </form>
     </div>
   );
 }

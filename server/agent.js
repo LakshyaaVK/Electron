@@ -130,6 +130,19 @@ function geminiTools() {
           },
         },
         {
+          name: 'read_emails',
+          description: 'Read recent emails from Gmail. Use when user says check my email, read emails.',
+          parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+              count: {
+                type: SchemaType.NUMBER,
+                description: 'Number of emails to fetch, default 5',
+              },
+            },
+          },
+        },
+        {
           name: 'list_emails',
           description: 'List the latest emails from the users inbox.',
           parameters: {

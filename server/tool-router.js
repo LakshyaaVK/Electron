@@ -1,7 +1,7 @@
 const { getWeather } = require('./tools/weather');
 const { orderBlinkit } = require('./tools/blinkit');
 const { sendSMS, makeCall, sendWhatsApp } = require('./tools/twilio');
-const { sendEmail, listEmails } = require('./tools/gmail');
+const { sendEmail, readEmails, listEmails } = require('./tools/gmail');
 const { setAlarm, setTimer, setStopwatch } = require('./tools/clock');
 
 async function runTool(name, input) {
@@ -26,6 +26,8 @@ async function runTool(name, input) {
       return setTimer(input || {});
     case 'set_stopwatch':
       return setStopwatch(input || {});
+    case "read_emails":
+      return readEmails(input || {});
     default:
       return { success: false, message: `Unknown tool "${name}"` };
   }

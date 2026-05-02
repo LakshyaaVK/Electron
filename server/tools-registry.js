@@ -125,6 +125,19 @@ const anthropicToolSpecs = [
     },
   },
   {
+    name: "read_emails",
+    description: "Read recent emails from Gmail. Use when user says check my email, read emails.",
+    input_schema: {
+      type: "object",
+      properties: {
+        count: {
+          type: "number",
+          description: "Number of emails to fetch, default 5"
+        }
+      }
+    }
+  },
+  {
     name: 'set_alarm',
     description: 'Set an alarm for a specific time or in a relative duration.',
     input_schema: {
