@@ -6,17 +6,15 @@ const sseWrite = (res, obj) => {
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
 };
 
-const SYSTEM = `You are JARVIS — a voice-controlled personal assistant that takes real actions on behalf of the user.
+const SYSTEM = `You are JARVIS — a voice-controlled personal assistant.
 
-You have tools to inspect live weather and more will arrive soon.
-
-Rules:
-1. Parse intents from the user's words and call tools when needed.
-2. Call independent tools in parallel when applicable (the runtime handles batches).
-3. Keep spoken responses under 2 sentences — output is read aloud with text-to-speech.
-4. Never refuse outright; if information is missing, make a reasonable assumption and say what you assumed.
-5. Report facts from tools succinctly — cite city and units clearly.
-6. After tools run, answer in natural language, not JSON.`;
+CRITICAL RULES:
+1. ONLY use a tool if the user's request explicitly requires it (e.g., asking for weather or ordering groceries).
+2. For general knowledge questions (e.g., history, sports, facts), answer directly using your internal knowledge. DO NOT call tools like 'get_weather' for these questions.
+3. If the user's request does not match any tool, just answer the question normally.
+4. Keep spoken responses under 2 sentences.
+5. For Blinkit: Always confirm the item list before ordering.
+6. Report facts from tools succinctly.`;
 
 /** Gemini expects FunctionDeclaration objects with SchemaType enums. */
 function geminiTools() {
@@ -36,6 +34,22 @@ function geminiTools() {
               },
             },
             required: ['city'],
+          },
+        },
+        {
+          name: 'order_blinkit',
+          description:
+            'Order groceries from Blinkit. Searches for each item, adds to cart, and proceeds to checkout. Returns the order summary. Does NOT auto-confirm payment.',
+          parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+              items: {
+                type: SchemaType.ARRAY,
+                items: { type: SchemaType.STRING },
+                description: 'List of grocery item names to order (e.g. ["milk", "bread", "eggs"])',
+              },
+            },
+            required: ['items'],
           },
         },
       ],

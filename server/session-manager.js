@@ -1,28 +1,30 @@
 /**
- * Playwright persistent context — Phase 3.
- * Single shared browser; pre-warm on server start when implemented.
+ * Playwright persistent context — delegates to lib/playwright-manager.
+ * Keeps the same exports so existing consumers don't break.
  */
 
+const pm = require('../lib/playwright-manager');
+
 async function getContext() {
-  return null;
+  return pm.ensureBrowser();
 }
 
-async function getPage(_name) {
-  const ctx = await getContext();
-  if (!ctx) throw new Error('Session manager not initialized (Phase 3)');
-  return null;
+async function getPage(name) {
+  return pm.getPage(name || 'default');
 }
 
-async function takeScreenshot(_page) {
-  return null;
+async function takeScreenshot(page, label) {
+  return pm.takeScreenshot(page, label);
 }
 
 async function saveSessions() {
+  /* Persistent context auto-saves cookies to data/sessions/ */
   return { ok: true };
 }
 
 async function initSessionManager() {
-  /* Phase 3: chromium.launchPersistentContext('./data/sessions', { ... }) */
+  /* Browser is lazy-launched on first getPage/ensureBrowser call */
+  console.log('[session-manager] ready (lazy Playwright init)');
 }
 
 module.exports = {
