@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+
+# Secrets — never commit (copy `.env.example` → `.env` locally).
+.env
+.env.local
+.env.*.local
+
+# Playwright / saved browser sessions may contain credentials
+data/sessions/*
+!data/sessions/.gitkeep

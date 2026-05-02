@@ -1,0 +1,44 @@
+{
+  "name": "voice-agent",
+  "version": "1.0.0",
+  "private": true,
+  "main": "electron/main.js",
+  "type": "commonjs",
+  "dependencies": {
+    "@google/generative-ai": "latest",
+    "axios": "latest",
+    "cors": "latest",
+    "dotenv": "latest",
+    "electron": "latest",
+    "express": "latest",
+    "googleapis": "latest",
+    "multer": "latest",
+    "node-cron": "latest",
+    "node-notifier": "latest",
+    "openai": "latest",
+    "playwright": "latest",
+    "playwright-extra": "latest",
+    "puppeteer-extra-plugin-stealth": "latest",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
+    "tailwindcss": "^3.4.17"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
+    "@vitejs/plugin-react": "^4.2.0",
+    "autoprefixer": "^10.4.0",
+    "concurrently": "^8.2.0",
+    "postcss": "^8.4.0",
+    "typescript": "^5.3.0",
+    "vite": "^5.0.0",
+    "wait-on": "^7.2.0"
+  },
+  "scripts": {
+    "start": "concurrently -k \"npm run server\" \"npm run dev\" \"wait-on http://localhost:5173 && electron electron/main.js\"",
+    "server": "node server/index.js",
+    "electron": "electron electron/main.js",
+    "dev": "vite",
+    "build": "vite build"
+  }
+}

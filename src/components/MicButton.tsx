@@ -1,0 +1,510 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AgentStatus, LogVariant } from '../types';
+
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+
+type TxMode = 'whisper' | 'browser';
+
+function pickMimeType(): string | undefined {
+  /** Prefer mp4/aac on some Chromium builds — fewer invalid-container issues for STT APIs. */
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const c of candidates) {
+    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(c)) return c;
+  }
+  return undefined;
+}
+
+async function parseSSE(
+  body: ReadableStream<Uint8Array> | null,
+  handlers: {
+    onJson: (obj: Record<string, unknown>) => void;
+  },
+) {
+  if (!body) return;
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() ?? '';
+    for (const chunk of parts) {
+      const lines = chunk.split('\n');
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const raw = line.replace(/^data:\s*/, '').trim();
+        if (!raw) continue;
+        try {
+          const obj = JSON.parse(raw) as Record<string, unknown>;
+          handlers.onJson(obj);
+        } catch {
+          /* ignore partial */
+        }
+      }
+    }
+  }
+}
+
+interface MicButtonProps {
+  status: AgentStatus;
+  setStatus: (s: AgentStatus) => void;
+  pushLog: (emoji: string, text: string, variant: LogVariant) => void;
+  setTranscript: (t: string) => void;
+  setAgentText: (t: string) => void;
+  setSpeakingWords: (words: string[]) => void;
+  addScreenshot: (b64: string) => void;
+  getPreferredVoice: () => SpeechSynthesisVoice | null;
+}
+
+export function MicButton({
+  status,
+  setStatus,
+  pushLog,
+  setTranscript,
+  setAgentText,
+  setSpeakingWords,
+  addScreenshot,
+  getPreferredVoice,
+}: MicButtonProps) {
+  const [bars, setBars] = useState<number[]>(() => Array.from({ length: 40 }, () => 4));
+  const [txMode, setTxMode] = useState<TxMode>('whisper');
+  const [agentBackend, setAgentBackend] = useState<string>('unknown');
+  const [sttBackend, setSttBackend] = useState<string>('unknown');
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number>();
+
+  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const browserWaveTimerRef = useRef<number>();
+  const browserGotResultRef = useRef(false);
+  const suppressBrowserEndWarningRef = useRef(false);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/config`)
+      .then((r) => r.json())
+      .then(
+        (d: {
+          transcriptionMode?: string;
+          agentBackend?: string;
+          transcriptionBackend?: string;
+        }) => {
+          setTxMode(d.transcriptionMode === 'browser' ? 'browser' : 'whisper');
+          if (d.agentBackend) setAgentBackend(d.agentBackend);
+          if (d.transcriptionBackend) setSttBackend(d.transcriptionBackend);
+        },
+      )
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (status !== 'listening' || txMode !== 'browser') return;
+    browserWaveTimerRef.current = window.setInterval(() => {
+      setBars(Array.from({ length: 40 }, () => 6 + Math.random() * 46));
+    }, 72);
+    return () => {
+      if (browserWaveTimerRef.current) clearInterval(browserWaveTimerRef.current);
+    };
+  }, [status, txMode]);
+
+  const stopVisual = useCallback(() => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    analyserRef.current = null;
+    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+      audioCtxRef.current.close().catch(() => undefined);
+    }
+    audioCtxRef.current = null;
+    setBars(Array.from({ length: 40 }, () => 4));
+  }, []);
+
+  const loopWaveform = useCallback(() => {
+    const analyser = analyserRef.current;
+    if (!analyser) return;
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    const draw = () => {
+      analyser.getByteFrequencyData(data);
+      const step = Math.floor(data.length / 40);
+      const next = Array.from({ length: 40 }, (_, i) => {
+        let sum = 0;
+        for (let j = 0; j < step; j++) sum += data[i * step + j] ?? 0;
+        const avg = sum / Math.max(step, 1);
+        return Math.max(4, (avg / 255) * 56);
+      });
+      setBars(next);
+      rafRef.current = requestAnimationFrame(draw);
+    };
+    rafRef.current = requestAnimationFrame(draw);
+  }, []);
+
+  const speak = useCallback(
+    (text: string) => {
+      const utter = new SpeechSynthesisUtterance(text);
+      const v = getPreferredVoice();
+      if (v) utter.voice = v;
+      utter.rate = 1.02;
+      utter.pitch = 1;
+      const words = text.split(/\s+/).filter(Boolean);
+      let idx = 0;
+      utter.onboundary = (ev) => {
+        if (ev.name === 'word') {
+          idx = Math.min(idx + 1, words.length);
+          setSpeakingWords(words.slice(0, idx));
+        }
+      };
+      utter.onstart = () => {
+        setStatus('speaking');
+        setSpeakingWords([]);
+      };
+      utter.onend = () => {
+        setSpeakingWords(words);
+        setStatus('idle');
+      };
+      utter.onerror = () => {
+        setStatus('idle');
+      };
+      speechSynthesis.cancel();
+      speechSynthesis.speak(utter);
+    },
+    [getPreferredVoice, setSpeakingWords, setStatus],
+  );
+
+  const runAgent = useCallback(
+    async (transcript: string) => {
+      setStatus('thinking');
+      setAgentText('');
+      try {
+        const res = await fetch(`${API_BASE}/api/agent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transcript }),
+        });
+        if (!res.ok) {
+          pushLog('❌', `Agent HTTP ${res.status}`, 'failed');
+          setStatus('idle');
+          return;
+        }
+        let finalText = '';
+        await parseSSE(res.body, {
+          onJson: (evt) => {
+            const type = evt.type as string;
+            if (type === 'tool_start') {
+              const tool = String(evt.tool ?? 'tool');
+              pushLog('🔍', `${tool} started…`, 'progress');
+            }
+            if (type === 'tool_done') {
+              const tool = String(evt.tool ?? 'tool');
+              pushLog('✅', `${tool} completed`, 'done');
+            }
+            if (type === 'screenshot' && typeof evt.image === 'string') {
+              addScreenshot(evt.image);
+            }
+            if (type === 'response' && typeof evt.text === 'string') {
+              finalText = evt.text;
+              setAgentText(finalText);
+            }
+            if (type === 'error') {
+              pushLog('❌', String(evt.message ?? 'Agent error'), 'failed');
+            }
+          },
+        });
+        if (finalText) speak(finalText);
+        else setStatus('idle');
+      } catch (e) {
+        pushLog('❌', String(e), 'failed');
+        setStatus('idle');
+      }
+    },
+    [addScreenshot, pushLog, setAgentText, setStatus, speak],
+  );
+
+  const startBrowserRecognition = useCallback(() => {
+    const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Ctor) {
+      pushLog('❌', 'Browser speech recognition is not available.', 'failed');
+      setStatus('idle');
+      return;
+    }
+    browserGotResultRef.current = false;
+    suppressBrowserEndWarningRef.current = false;
+
+    const speechErrorHint = (code: string) => {
+      switch (code) {
+        case 'network':
+          return 'Web Speech failed (often in Electron). Use GROQ_API_KEY for Groq Whisper instead.';
+        case 'not-allowed':
+          return 'Microphone permission denied for speech recognition.';
+        case 'no-speech':
+          return 'No speech detected — try again.';
+        case 'audio-capture':
+          return 'No microphone — check system input.';
+        default:
+          return `Speech recognition error: ${code}`;
+      }
+    };
+
+    const rec = new Ctor();
+    recognitionRef.current = rec;
+    rec.lang = 'en-US';
+    rec.continuous = false;
+    rec.interimResults = false;
+
+    rec.onresult = (event: SpeechRecognitionEvent) => {
+      browserGotResultRef.current = true;
+      const t = event.results[0]?.[0]?.transcript?.trim() ?? '';
+      setTranscript(t);
+      pushLog('✅', 'Browser transcription ready', 'done');
+      if (t) void runAgent(t);
+      else {
+        pushLog('❌', 'Empty transcription', 'failed');
+        setStatus('idle');
+      }
+    };
+
+    rec.onerror = (event: SpeechRecognitionErrorEvent) => {
+      suppressBrowserEndWarningRef.current = true;
+      if (event.error === 'aborted') {
+        setStatus('idle');
+        return;
+      }
+      pushLog('❌', speechErrorHint(event.error), 'failed');
+      setStatus('idle');
+    };
+
+    rec.onend = () => {
+      recognitionRef.current = null;
+      const suppress = suppressBrowserEndWarningRef.current;
+      suppressBrowserEndWarningRef.current = false;
+      if (!browserGotResultRef.current && !suppress) {
+        pushLog('⚠️', 'No speech captured — try again.', 'failed');
+        setStatus('idle');
+      }
+    };
+
+    try {
+      setStatus('listening');
+      rec.start();
+    } catch (e) {
+      suppressBrowserEndWarningRef.current = true;
+      pushLog('❌', String(e), 'failed');
+      setStatus('idle');
+    }
+  }, [pushLog, runAgent, setStatus, setTranscript]);
+
+  const stopRecording = useCallback(async () => {
+    if (txMode === 'browser') {
+      suppressBrowserEndWarningRef.current = true;
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        /* ignore */
+      }
+      recognitionRef.current = null;
+      browserGotResultRef.current = false;
+      setStatus('idle');
+      return;
+    }
+    const rec = mediaRecorderRef.current;
+    if (!rec || rec.state === 'inactive') return;
+    try {
+      if (rec.state === 'recording') rec.requestData();
+    } catch {
+      /* ignore */
+    }
+    rec.stop();
+  }, [setStatus, txMode]);
+
+  const startRecording = useCallback(async () => {
+    if (txMode === 'browser') {
+      startBrowserRecognition();
+      return;
+    }
+
+    try {
+      chunksRef.current = [];
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const mimeType = pickMimeType();
+      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stopVisual();
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        mediaRecorderRef.current = null;
+        setStatus('thinking');
+        const mime = rec.mimeType || 'audio/webm';
+        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+        const blob = new Blob(chunksRef.current, { type: mime });
+        chunksRef.current = [];
+        if (blob.size < 400) {
+          pushLog('❌', 'Recording too short — speak for 1–2 seconds, then tap stop.', 'failed');
+          setStatus('idle');
+          return;
+        }
+        pushLog('🎙️', 'Sending audio to Groq Whisper…', 'progress');
+        try {
+          const fd = new FormData();
+          fd.append('audio', blob, `recording.${ext}`);
+          const tr = await fetch(`${API_BASE}/api/transcribe`, {
+            method: 'POST',
+            body: fd,
+          });
+          const json = (await tr.json()) as { transcript?: string; error?: string };
+          if (!tr.ok) {
+            pushLog('❌', json.error || 'Transcription failed', 'failed');
+            setStatus('idle');
+            return;
+          }
+          const transcript = (json.transcript || '').trim();
+          setTranscript(transcript);
+          pushLog('✅', 'Transcription ready', 'done');
+          await runAgent(transcript);
+        } catch (e) {
+          pushLog('❌', String(e), 'failed');
+          setStatus('idle');
+        }
+      };
+      const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.65;
+      src.connect(analyser);
+      analyserRef.current = analyser;
+      setStatus('listening');
+      rec.start(120);
+      loopWaveform();
+    } catch (e) {
+      pushLog('❌', `Microphone: ${String(e)}`, 'failed');
+      setStatus('idle');
+    }
+  }, [
+    loopWaveform,
+    pushLog,
+    runAgent,
+    setStatus,
+    setTranscript,
+    startBrowserRecognition,
+    stopVisual,
+    txMode,
+  ]);
+
+  const onOrbClick = () => {
+    if (status === 'thinking' || status === 'speaking') return;
+    if (status === 'listening') {
+      void stopRecording();
+      return;
+    }
+    void startRecording();
+  };
+
+  useEffect(
+    () => () => {
+      stopVisual();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        /* ignore */
+      }
+    },
+    [stopVisual],
+  );
+
+  const orbClass =
+    status === 'idle'
+      ? 'from-white/10 via-slate-900 to-black shadow-[inset_0_0_40px_rgba(0,212,255,0.08)]'
+      : status === 'listening'
+        ? 'from-jarvis-cyan/35 via-slate-900 to-black glow-cyan'
+        : status === 'thinking'
+          ? 'from-jarvis-violet/45 via-slate-900 to-black glow-violet'
+          : 'from-jarvis-success/35 via-slate-900 to-black glow-green';
+
+  const label =
+    status === 'idle'
+      ? 'Click to speak'
+      : status === 'listening'
+        ? 'Listening… tap to stop'
+        : status === 'thinking'
+          ? 'Processing…'
+          : 'Speaking…';
+
+  const sttLabel =
+    sttBackend === 'groq'
+      ? 'Groq Whisper'
+      : sttBackend === 'openai'
+        ? 'OpenAI Whisper'
+        : 'server Whisper';
+
+  const pipelineHint =
+    txMode === 'browser'
+      ? `Browser STT • Agent: ${agentBackend}`
+      : `Mic → ${sttLabel} • Agent: ${agentBackend}`;
+
+  return (
+    <div className="glass-panel flex h-full min-h-[320px] flex-col items-center justify-center gap-8 p-6">
+      <button
+        type="button"
+        onClick={onOrbClick}
+        disabled={status === 'thinking' || status === 'speaking'}
+        className="group relative flex flex-col items-center gap-6 focus:outline-none"
+        aria-label="Voice control"
+      >
+        {status === 'listening' && (
+          <>
+            <span className="absolute inline-flex h-48 w-48 rounded-full border border-jarvis-cyan/25 opacity-60 animate-pulse-ring" />
+            <span className="absolute inline-flex h-56 w-56 rounded-full border border-jarvis-cyan/15 opacity-40 animate-pulse-ring [animation-delay:200ms]" />
+          </>
+        )}
+        {status === 'thinking' && (
+          <span
+            className="pointer-events-none absolute h-56 w-56 rounded-full bg-[conic-gradient(from_0deg,rgba(124,58,237,0.95),transparent,rgba(0,212,255,0.85),rgba(124,58,237,0.95))] opacity-45 blur-[1px] animate-spin-slow"
+            aria-hidden
+          />
+        )}
+        <div
+          className={`relative flex h-44 w-44 items-center justify-center rounded-full bg-gradient-to-br transition-all duration-500 ${orbClass} ${
+            status === 'speaking' ? 'animate-pulse' : ''
+          }`}
+        >
+          <div className="absolute inset-2 rounded-full border border-white/10 bg-black/50 backdrop-blur-md" />
+          <div className="relative z-10 font-display text-xs font-semibold uppercase tracking-[0.35em] text-white/85">
+            JARVIS
+          </div>
+        </div>
+        <div className="text-center">
+          <p className="font-display text-sm font-semibold text-white">{label}</p>
+          <p className="mt-2 font-mono text-[10px] leading-relaxed text-jarvis-muted">
+            {pipelineHint}
+          </p>
+        </div>
+      </button>
+
+      <div className="flex h-14 w-full max-w-xs items-end justify-center gap-1">
+        {bars.map((h, i) => (
+          <div
+            key={i}
+            className={`w-1.5 rounded-full transition-[height] duration-75 ${
+              status === 'listening' ? 'bg-jarvis-cyan/90' : 'bg-white/15'
+            }`}
+            style={{ height: `${h}px` }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
